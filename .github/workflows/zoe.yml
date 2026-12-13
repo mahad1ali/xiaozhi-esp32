@@ -1,6 +1,10 @@
 name: Build Zoe C3
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/zoe-c3-wifi-diagnostics
 
 jobs:
   build:
