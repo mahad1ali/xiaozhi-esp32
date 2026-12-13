@@ -199,35 +199,34 @@ jobs:
                 r"^if\(CONFIG_BOARD_TYPE_",
                 lambda m: 'if(CONFIG_BOARD_TYPE_ZOE_C3)\n' + body
                           + 'elseif(CONFIG_BOARD_TYPE_')
-          # Add explicit Wi-Fi startup diagnostics for this custom board build only.
-          # WifiBoard currently ignores the bool returned by WifiManager::Initialize().
+          # Add focused Wi-Fi startup diagnostics to the shared WifiBoard path.
           patch("main/boards/common/wifi_board.cc",
-                r"^#include <esp_log\\.h>$",
-                lambda m: m.group(0) + "\\n#include <esp_err.h>\\n#include <esp_wifi.h>")
+                r"^#include <esp_log\.h>$",
+                lambda m: m.group(0) + "\n#include <esp_err.h>\n#include <esp_wifi.h>")
 
           patch("main/boards/common/wifi_board.cc",
-                r"^[ \\t]*wifi_manager\\.Initialize\\(config\\);$",
+                r"^[ \t]*wifi_manager\.Initialize\(config\);\s*$",
                 lambda m: (
-                    '    const bool wifi_initialized = wifi_manager.Initialize(config);\\n'
-                    '    ESP_LOGI(TAG, "Wi-Fi manager initialization result: %s", wifi_initialized ? "SUCCESS" : "FAILED");\\n'
-                    '    ESP_LOGI(TAG, "Wi-Fi manager initialized state: %s", wifi_manager.IsInitialized() ? "YES" : "NO");'
+                    '    const bool wifi_initialized = wifi_manager.Initialize(config);\n'
+                    '    ESP_LOGI(TAG, "Wi-Fi manager Initialize() returned: %s", wifi_initialized ? "true" : "false");\n'
+                    '    ESP_LOGI(TAG, "Wi-Fi manager initialized state: %s", wifi_manager.IsInitialized() ? "true" : "false");'
                 ))
 
           patch("main/boards/common/wifi_board.cc",
-                r"^[ \\t]*wifi_manager\\.StartConfigAp\\(\\);$",
+                r"^[ \t]*wifi_manager\.StartConfigAp\(\);\s*$",
                 lambda m: (
-                    '    wifi_manager.StartConfigAp();\\n'
-                    '    wifi_mode_t current_mode = WIFI_MODE_NULL;\\n'
-                    '    const esp_err_t mode_result = esp_wifi_get_mode(&current_mode);\\n'
-                    '    wifi_config_t current_ap_config = {};\\n'
-                    '    const esp_err_t ap_config_result = esp_wifi_get_config(WIFI_IF_AP, &current_ap_config);\\n'
-                    '    ESP_LOGI(TAG, "AP diagnostic: manager_config=%s get_mode=%s mode=%d get_ap_config=%s ssid=%s",\\n'
-                    '             wifi_manager.IsConfigMode() ? "ACTIVE" : "INACTIVE",\\n'
-                    '             esp_err_to_name(mode_result), static_cast<int>(current_mode),\\n'
-                    '             esp_err_to_name(ap_config_result),\\n'
-                    '             ap_config_result == ESP_OK ? reinterpret_cast<const char*>(current_ap_config.ap.ssid) : "<unavailable>");\\n'
-                    '    if (mode_result != ESP_OK || (current_mode != WIFI_MODE_AP && current_mode != WIFI_MODE_APSTA) || ap_config_result != ESP_OK) {\\n'
-                    '        ESP_LOGE(TAG, "Wi-Fi AP driver state is not ready");\\n'
+                    '    ESP_LOGI(TAG, "Requesting configuration access point");\n'
+                    '    wifi_manager.StartConfigAp();\n'
+                    '    wifi_mode_t current_mode = WIFI_MODE_NULL;\n'
+                    '    const esp_err_t mode_result = esp_wifi_get_mode(&current_mode);\n'
+                    '    ESP_LOGI(TAG, "Config AP state: initialized=%s active=%s ssid=%s",\n'
+                    '             wifi_manager.IsInitialized() ? "true" : "false",\n'
+                    '             wifi_manager.IsConfigMode() ? "true" : "false",\n'
+                    '             wifi_manager.GetApSsid().c_str());\n'
+                    '    ESP_LOGI(TAG, "ESP Wi-Fi mode query: %s, mode=%d",\n'
+                    '             esp_err_to_name(mode_result), static_cast<int>(current_mode));\n'
+                    '    if (mode_result != ESP_OK || (current_mode != WIFI_MODE_AP && current_mode != WIFI_MODE_APSTA)) {\n'
+                    '        ESP_LOGE(TAG, "Configuration AP is not in AP mode");\n'
                     '    }'
                 ))
 
