@@ -180,13 +180,24 @@ jobs:
                           '        bool "Zoe C3"\n'
                           '        depends on IDF_TARGET_ESP32C3\n' + m.group(0))
 
+          # copy the font settings from the official OLED breadboard board
+          with open("main/CMakeLists.txt", encoding="utf-8") as f:
+              cmake = f.read()
+          branch = re.search(
+              r"CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI\b[^\n]*\n(.*?)^[ \t]*(?:elseif|else|endif)\b",
+              cmake, re.M | re.S)
+          if not branch:
+              raise SystemExit("Official OLED board not found")
+          body, count = re.subn(r"set\(BOARD_(?:DIR|TYPE)\b[^)]*\)",
+                                'set(BOARD_DIR "zoe-c3")', branch.group(1))
+          if count != 1:
+              raise SystemExit("Unexpected board settings: " + branch.group(1))
+          print(body)
+
           patch("main/CMakeLists.txt",
                 r"^if\(CONFIG_BOARD_TYPE_",
-                lambda m: 'if(CONFIG_BOARD_TYPE_ZOE_C3)\n'
-                          '    set(BOARD_DIR "zoe-c3")\n'
-                          '    set(BUILTIN_TEXT_FONT font_puhui_basic_14_1)\n'
-                          '    set(BUILTIN_ICON_FONT font_awesome_14_1)\n'
-                          'elseif(CONFIG_BOARD_TYPE_')
+                lambda m: 'if(CONFIG_BOARD_TYPE_ZOE_C3)\n' + body
+                          + 'elseif(CONFIG_BOARD_TYPE_')
           print("Zoe board added")
           EOF
           python3 add_board.py
