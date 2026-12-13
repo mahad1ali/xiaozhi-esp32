@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - fix/zoe-c3-wifi-diagnostics
+  pull_request:
+    branches:
+      - main
 
 jobs:
   build:
