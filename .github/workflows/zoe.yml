@@ -432,14 +432,14 @@ jobs:
                 lambda m: 'if(CONFIG_BOARD_TYPE_ZOE_C3)\n' + body
                           + 'elseif(CONFIG_BOARD_TYPE_')
           print("Zoe board added")
-          patch("main/application.cc",
-                r"^#define TAG \"Application\"$",
-                lambda m: m.group(0) + '\\n#if CONFIG_BOARD_TYPE_ZOE_C3\\nextern void StartZoeC3Face();\\n#endif')
 
           patch("main/application.cc",
-                r"^[ \\t]*display->SetupUI\\(\\);$",
-                lambda m: m.group(0) + '\\n#if CONFIG_BOARD_TYPE_ZOE_C3\\n    StartZoeC3Face();\\n#endif')
+                r'^#define TAG "Application"$',
+                lambda m: m.group(0) + '\n#if CONFIG_BOARD_TYPE_ZOE_C3\nextern void StartZoeC3Face();\n#endif')
 
+          patch("main/application.cc",
+                r"^[ \t]*display->SetupUI\(\);$",
+                lambda m: m.group(0) + '\n#if CONFIG_BOARD_TYPE_ZOE_C3\n    StartZoeC3Face();\n#endif')
           EOF
           python3 add_board.py
 
