@@ -1,4 +1,4 @@
-name: Build Pocket Wall-E C3 - Lively Eyes
+name: Build Pocket Wall-E C3 - Lively Eyes + Setup Hotspot
 
 on:
   push:
@@ -29,23 +29,34 @@ jobs:
           path: pocket-source
           persist-credentials: false
 
-      - name: Keep Xiaomi Wi-Fi compatibility
+      - name: Enable Xiaomi Wi-Fi compatibility and hotspot provisioning
         working-directory: pocket-source
         shell: bash
         run: |
           python3 - <<'PY'
+          import json
           from pathlib import Path
 
           path = Path("main/boards/pocket-wall-e-c3/config.json")
-          source = path.read_text(encoding="utf-8")
-          old = '"CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n"'
-          new = '"CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y"'
-          if source.count(old) != 1:
-              raise SystemExit("Expected exactly one WPA3 setting in Pocket Wall-E C3 config.json")
-          path.write_text(source.replace(old, new), encoding="utf-8")
-          print("Kept Xiaomi Wi-Fi compatibility: WPA3-SAE enabled")
+          cfg = json.loads(path.read_text(encoding="utf-8"))
+          build = next(
+              item for item in cfg["builds"]
+              if item["name"] == "pocket-wall-e-c3-pocket-esp-ai-by-huy-vector-en"
+          )
+          settings = build["sdkconfig_append"]
+          settings[:] = [
+              item for item in settings
+              if not item.startswith("CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=")
+              and not item.startswith("CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=")
+          ]
+          settings.extend([
+              "CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y",
+              "CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y",
+          ])
+          path.write_text(json.dumps(cfg, indent=4) + "\n", encoding="utf-8")
+          print("WPA3-SAE and hotspot provisioning explicitly enabled for Pocket Wall-E C3.")
           PY
-          grep -n 'CONFIG_ESP_WIFI_ENABLE_WPA3_SAE' main/boards/pocket-wall-e-c3/config.json
+          grep -nE 'CONFIG_ESP_WIFI_ENABLE_WPA3_SAE|CONFIG_USE_HOTSPOT_WIFI_PROVISIONING' main/boards/pocket-wall-e-c3/config.json
 
       - name: Make only the eye animation more lively
         working-directory: pocket-source
@@ -77,9 +88,51 @@ jobs:
               source = source.replace(old, new, 1)
 
           path.write_text(source, encoding="utf-8")
-          print("Applied six animation-only timing changes; eye geometry and audio/Wi-Fi code untouched.")
+          print("Applied animation-only timing changes; eye geometry stays unchanged.")
           PY
           grep -nE 'kAnimationPeriodMs|blink_until_tick_|next_blink_tick_|next_idle_tick_|animation_tick_ / (6|3)' main/boards/pocket-wall-e-c3/pocket_oled_display.cc
+
+      - name: Always show the XiaoZhi setup hotspot at power-up
+        working-directory: pocket-source
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("main/boards/common/wifi_board.cc")
+          source = path.read_text(encoding="utf-8")
+          old = "// Try to connect or enter config mode\n    TryWifiConnect();"
+          new = (
+              "// Always expose setup AP on every power-up, as requested.\n"
+              "    StartWifiConfigMode();"
+          )
+          if source.count(old) != 1:
+              raise SystemExit("Could not uniquely locate Wi-Fi startup decision in wifi_board.cc")
+          path.write_text(source.replace(old, new, 1), encoding="utf-8")
+          print("Wi-Fi startup now enters setup AP mode on every boot.")
+          PY
+          grep -n -A2 -B2 'Always expose setup AP' main/boards/common/wifi_board.cc
+
+      - name: Use a clear XiaoZhi hotspot name
+        working-directory: pocket-source
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("main/boards/pocket-wall-e-c3/pocket_wall_e_c3.cc")
+          source = path.read_text(encoding="utf-8")
+          old = '    std::string GetWifiHostnamePrefix() const override { return "pocket-wall-e"; }'
+          new = (
+              '    std::string GetWifiSsidPrefix() const override { return "XiaoZhi"; }\n'
+              '    std::string GetWifiHostnamePrefix() const override { return "pocket-wall-e"; }'
+          )
+          if source.count(old) != 1:
+              raise SystemExit("Could not uniquely locate Pocket Wall-E hostname override")
+          path.write_text(source.replace(old, new, 1), encoding="utf-8")
+          print("Setup AP prefix set to XiaoZhi.")
+          PY
+          grep -n 'GetWifiSsidPrefix\|GetWifiHostnamePrefix' main/boards/pocket-wall-e-c3/pocket_wall_e_c3.cc
 
       - name: Build Pocket Wall-E C3 firmware
         working-directory: pocket-source
@@ -89,13 +142,14 @@ jobs:
           idf.py --version
           python scripts/release.py pocket-wall-e-c3 --name pocket-wall-e-c3-pocket-esp-ai-by-huy-vector-en
           grep -q '^CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y$' sdkconfig
+          grep -q '^CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y$' sdkconfig
           test -s build/merged-binary.bin
           sha256sum build/merged-binary.bin
 
       - name: Upload firmware files
         uses: actions/upload-artifact@v4
         with:
-          name: pocket-wall-e-c3-lively-eyes-firmware
+          name: pocket-wall-e-c3-lively-eyes-xiaozhi-hotspot-firmware
           path: |
             pocket-source/build/merged-binary.bin
             pocket-source/releases/*.zip
