@@ -208,6 +208,11 @@ NetworkResult<> Ota::CheckVersion() {
         if (cJSON_IsNumber(timeout_ms)) {
             activation_timeout_ms_ = timeout_ms->valueint;
         }
+        ESP_LOGI(TAG, "OTA activation fields: code=%s, challenge=%s",
+                 has_activation_code_ ? "present" : "absent",
+                 has_activation_challenge_ ? "present" : "absent");
+    } else {
+        ESP_LOGI(TAG, "OTA response contains no activation object");
     }
 
     has_mqtt_config_ = false;
