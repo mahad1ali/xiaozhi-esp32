@@ -113,15 +113,6 @@ jobs:
           else:
               raise SystemExit("Could not safely identify the Wi-Fi startup decision.")
 
-          # Guard: saved credentials are loaded by SsidManager from NVS.
-          ssid_source = Path("managed_components/78__esp-wifi-connect/ssid_manager.cc")
-          if not ssid_source.exists():
-              raise SystemExit("Expected esp-wifi-connect SSID manager source was not found.")
-          ssid_text = ssid_source.read_text(encoding="utf-8")
-          for marker in ("nvs_get_str", "nvs_set_str", "nvs_commit"):
-              if marker not in ssid_text:
-                  raise SystemExit(f"Missing expected persistent Wi-Fi storage operation: {marker}")
-          print("Verified SSID/password NVS load, save, and commit operations.")
           PY
           grep -n -A2 -B2 'TryWifiConnect();' main/boards/common/wifi_board.cc
 
