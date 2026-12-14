@@ -1,6 +1,10 @@
 name: Build Zoe C3
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/zoe-c3-face-activation
 
 jobs:
   build:
@@ -63,119 +67,153 @@ jobs:
           }
           """)
 
-          write("mochi_face.h", """#pragma once
+          write("mochi_face.h", """
+          #pragma once
           #include <lvgl.h>
           #include <esp_lvgl_port.h>
           #include <esp_random.h>
           #include <cmath>
           #include "application.h"
-
-          // Big mochi-style eyes. Black = lit pixel, white = dark pixel on this OLED.
+          
           namespace mochi {
-
           static lv_obj_t* face = nullptr;
-          static lv_obj_t* eyes[2];
-          static lv_obj_t* shine[2];
-          static lv_obj_t* cheek[2];
+          static lv_obj_t* eye_outer[2];
+          static lv_obj_t* eye_white[2];
+          static lv_obj_t* pupils[2];
+          static lv_obj_t* shines[2];
+          static lv_obj_t* cheeks[2];
           static lv_obj_t* mouth;
+          static lv_obj_t* mouth_mask;
           static int ticks = 0;
-          static float x = 0, y = 0;
-          static int target_x = 0, target_y = 0;
-
-          static lv_obj_t* Shape(lv_obj_t* parent, bool lit) {
+          static float gaze_x = 0.0f;
+          static float gaze_y = 0.0f;
+          static int target_x = 0;
+          static int target_y = 0;
+          
+          static lv_obj_t* Shape(lv_obj_t* parent, lv_color_t color) {
               lv_obj_t* obj = lv_obj_create(parent);
               lv_obj_remove_style_all(obj);
-              lv_obj_set_style_bg_color(obj, lit ? lv_color_black() : lv_color_white(), 0);
+              lv_obj_set_style_bg_color(obj, color, 0);
               lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+              lv_obj_set_style_border_width(obj, 0, 0);
+              lv_obj_set_style_pad_all(obj, 0, 0);
               lv_obj_set_style_radius(obj, LV_RADIUS_CIRCLE, 0);
               return obj;
           }
-
-          static void Place(lv_obj_t* obj, int cx, int cy, int w, int h) {
-              lv_obj_set_size(obj, w, h);
-              lv_obj_set_pos(obj, cx - w / 2, cy - h / 2);
+          
+          static void Place(lv_obj_t* obj, int cx, int cy, int width, int height) {
+              lv_obj_set_size(obj, width, height);
+              lv_obj_set_pos(obj, cx - width / 2, cy - height / 2);
           }
-
+          
           static void Create() {
-              face = Shape(lv_screen_active(), false);
-              lv_obj_set_style_radius(face, 0, 0);
+              face = lv_obj_create(lv_screen_active());
+              lv_obj_remove_style_all(face);
               lv_obj_set_size(face, 128, 48);
-              lv_obj_set_pos(face, 0, 16);   // keeps Wi-Fi icon and clock on top
-              for (int i = 0; i < 2; i++) {
-                  eyes[i] = Shape(face, true);
-                  lv_obj_set_style_radius(eyes[i], 12, 0);
-                  shine[i] = Shape(face, false);
-                  cheek[i] = Shape(face, true);
+              lv_obj_set_pos(face, 0, 16);
+              lv_obj_set_style_bg_color(face, lv_color_white(), 0);
+              lv_obj_set_style_bg_opa(face, LV_OPA_COVER, 0);
+              lv_obj_set_style_border_width(face, 0, 0);
+              lv_obj_set_style_pad_all(face, 0, 0);
+              lv_obj_set_style_radius(face, 0, 0);
+              lv_obj_clear_flag(face, LV_OBJ_FLAG_SCROLLABLE);
+          
+              for (int i = 0; i < 2; ++i) {
+                  eye_outer[i] = Shape(face, lv_color_black());
+                  eye_white[i] = Shape(face, lv_color_white());
+                  pupils[i] = Shape(face, lv_color_black());
+                  shines[i] = Shape(face, lv_color_white());
+                  cheeks[i] = Shape(face, lv_color_black());
               }
-              mouth = Shape(face, true);
+              mouth = Shape(face, lv_color_black());
+              mouth_mask = Shape(face, lv_color_white());
           }
-
+          
           static void Tick(lv_timer_t*) {
               DeviceState state = Application::GetInstance().GetDeviceState();
-              bool idle = state == kDeviceStateIdle;
-              bool listening = state == kDeviceStateListening;
-              bool speaking = state == kDeviceStateSpeaking;
-
-              if (!idle && !listening && !speaking) {
-                  // keep setup text and codes visible
+              const bool visible = state == kDeviceStateIdle ||
+                                   state == kDeviceStateListening ||
+                                   state == kDeviceStateSpeaking;
+              if (!visible) {
                   if (face) lv_obj_add_flag(face, LV_OBJ_FLAG_HIDDEN);
-                  return;
+                  return;  // Never cover Wi-Fi setup, activation text, or error messages.
               }
+          
               if (!face) Create();
               lv_obj_remove_flag(face, LV_OBJ_FLAG_HIDDEN);
               lv_obj_t* screen = lv_obj_get_parent(face);
               if (lv_obj_get_index(face) != (int)lv_obj_get_child_count(screen) - 1) {
                   lv_obj_move_foreground(face);
               }
-
-              ticks++;
-              if (ticks % 30 == 0) {
-                  target_x = (int)(esp_random() % 17) - 8;
-                  target_y = (int)(esp_random() % 7) - 3;
+          
+              ++ticks;
+              // Deliberately alternate gaze directions so the pupils do not appear stuck right.
+              if (ticks % 26 == 0) {
+                  static const int looks[6][2] = {
+                      {0, 0}, {-4, 0}, {4, 0}, {0, -2}, {0, 2}, {-2, 1}
+                  };
+                  const int index = (ticks / 26) % 6;
+                  target_x = looks[index][0];
+                  target_y = looks[index][1];
               }
-              if (listening) { target_x = 0; target_y = 0; }
-              x += (target_x - x) * 0.3f;
-              y += (target_y - y) * 0.3f;
-
-              int bounce = (int)(2 * sinf(ticks / 6.0f));
-              int mood = (ticks / 80) % 4;   // 0 normal, 1 happy, 2 normal, 3 sleepy
-              int w = listening ? 34 : 30;
-              int h = listening ? 34 : 30;
-              if (idle && mood == 3) h = 12;
-              int blink = ticks % 55;
-              if (blink < 3) h = blink == 1 ? 3 : 14;
-
-              for (int i = 0; i < 2; i++) {
-                  int cx = (i == 0 ? 36 : 92) + (int)x;
-                  int cy = 18 + (int)y + bounce;
-                  Place(eyes[i], cx, cy, w, h);
-                  if (h < 20) {
-                      lv_obj_add_flag(shine[i], LV_OBJ_FLAG_HIDDEN);
+              if (state == kDeviceStateListening) {
+                  target_x = 0;
+                  target_y = 0;
+              }
+              gaze_x += (target_x - gaze_x) * 0.28f;
+              gaze_y += (target_y - gaze_y) * 0.28f;
+          
+              const int bounce = (int)(1.5f * sinf(ticks / 7.0f));
+              const int mood = (ticks / 90) % 4;   // calm, happy, curious, sleepy
+              const bool blink = (ticks % 71) < 3;
+              const bool sleepy = (mood == 3 && state == kDeviceStateIdle);
+              const bool speaking = state == kDeviceStateSpeaking;
+          
+              for (int i = 0; i < 2; ++i) {
+                  const int cx = i == 0 ? 38 : 90;
+                  const int cy = 18 + bounce;
+                  const int eye_h = (blink || sleepy) ? 8 : 30;
+                  Place(eye_outer[i], cx, cy, 32, eye_h);
+                  Place(eye_white[i], cx, cy, 26, (blink || sleepy) ? 3 : 24);
+          
+                  if (blink || sleepy) {
+                      lv_obj_add_flag(pupils[i], LV_OBJ_FLAG_HIDDEN);
+                      lv_obj_add_flag(shines[i], LV_OBJ_FLAG_HIDDEN);
                   } else {
-                      lv_obj_remove_flag(shine[i], LV_OBJ_FLAG_HIDDEN);
-                      Place(shine[i], cx + 7, cy - 7, 9, 9);
+                      lv_obj_remove_flag(pupils[i], LV_OBJ_FLAG_HIDDEN);
+                      lv_obj_remove_flag(shines[i], LV_OBJ_FLAG_HIDDEN);
+                      const int px = cx + (int)gaze_x;
+                      const int py = cy + (int)gaze_y;
+                      Place(pupils[i], px, py, 11, 13);
+                      Place(shines[i], px - 3, py - 4, 3, 3);
                   }
-                  Place(cheek[i], (i == 0 ? 14 : 114) + (int)x / 2, 40 + bounce, 10, 3);
-                  if (idle && mood == 1) {
-                      lv_obj_remove_flag(cheek[i], LV_OBJ_FLAG_HIDDEN);
+          
+                  Place(cheeks[i], i == 0 ? 15 : 113, 39 + bounce, 8, 3);
+                  if (mood == 1 && state == kDeviceStateIdle) {
+                      lv_obj_remove_flag(cheeks[i], LV_OBJ_FLAG_HIDDEN);
                   } else {
-                      lv_obj_add_flag(cheek[i], LV_OBJ_FLAG_HIDDEN);
+                      lv_obj_add_flag(cheeks[i], LV_OBJ_FLAG_HIDDEN);
                   }
               }
-
-              int mouth_h = speaking ? ((ticks % 6) < 3 ? 10 : 4) : (mood == 1 ? 6 : 3);
-              Place(mouth, 64 + (int)x, 40 + bounce, speaking ? 14 : 12, mouth_h);
+          
+              if (speaking) {
+                  Place(mouth, 64, 39 + bounce, 13, (ticks % 6 < 3) ? 10 : 6);
+                  lv_obj_add_flag(mouth_mask, LV_OBJ_FLAG_HIDDEN);
+              } else {
+                  Place(mouth, 64, 40 + bounce, 15, 8);
+                  Place(mouth_mask, 64, 36 + bounce, 16, 5);
+                  lv_obj_remove_flag(mouth_mask, LV_OBJ_FLAG_HIDDEN);
+              }
           }
-
+          
           static void Start() {
               if (lvgl_port_lock(1000)) {
                   lv_timer_create(Tick, 80, nullptr);
                   lvgl_port_unlock();
               }
           }
-
           }  // namespace mochi
-
+          
           """)
 
           write("zoe_c3_board.cc", """#include "wifi_board.h"
