@@ -1,4 +1,4 @@
-name: Build Pocket Wall-E C3 - Saved Wi-Fi + Lively Eyes
+name: Build Pocket Wall-E C3 - Wi-Fi Reconnect Only
 
 on:
   push:
@@ -29,67 +29,7 @@ jobs:
           path: pocket-source
           persist-credentials: false
 
-      - name: Enable Xiaomi Wi-Fi compatibility and hotspot fallback
-        working-directory: pocket-source
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          path = Path("main/boards/pocket-wall-e-c3/config.json")
-          cfg = json.loads(path.read_text(encoding="utf-8"))
-          build = next(
-              item for item in cfg["builds"]
-              if item["name"] == "pocket-wall-e-c3-pocket-esp-ai-by-huy-vector-en"
-          )
-          settings = build["sdkconfig_append"]
-          settings[:] = [
-              item for item in settings
-              if not item.startswith("CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=")
-              and not item.startswith("CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=")
-          ]
-          settings.extend([
-              "CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y",
-              "CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y",
-          ])
-          path.write_text(json.dumps(cfg, indent=4) + "\n", encoding="utf-8")
-          print("WPA3-SAE and hotspot fallback are enabled.")
-          PY
-          grep -nE 'CONFIG_ESP_WIFI_ENABLE_WPA3_SAE|CONFIG_USE_HOTSPOT_WIFI_PROVISIONING' main/boards/pocket-wall-e-c3/config.json
-
-      - name: Make the eyes only slightly faster
-        working-directory: pocket-source
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          path = Path("main/boards/pocket-wall-e-c3/pocket_oled_display.cc")
-          source = path.read_text(encoding="utf-8")
-          replacements = {
-              "constexpr uint32_t kAnimationPeriodMs = 40;":
-                  "constexpr uint32_t kAnimationPeriodMs = 36;",
-              "blink_until_tick_ = animation_tick_ + 3;":
-                  "blink_until_tick_ = animation_tick_ + 3;",
-              "next_blink_tick_ = animation_tick_ + 70 + (NextRandom() % 100);":
-                  "next_blink_tick_ = animation_tick_ + 68 + (NextRandom() % 90);",
-              "next_idle_tick_ = animation_tick_ + 45 + (NextRandom() % 75);":
-                  "next_idle_tick_ = animation_tick_ + 42 + (NextRandom() % 68);",
-          }
-          for old, new in replacements.items():
-              count = source.count(old)
-              if count != 1:
-                  raise SystemExit(f"Expected exactly one match for {old!r}, found {count}")
-              if old != new:
-                  source = source.replace(old, new, 1)
-
-          path.write_text(source, encoding="utf-8")
-          print("Animation cadence is about 11% faster; blink/glance intervals are modestly shorter. Eye geometry is unchanged.")
-          PY
-          grep -nE 'kAnimationPeriodMs|blink_until_tick_|next_blink_tick_|next_idle_tick_' main/boards/pocket-wall-e-c3/pocket_oled_display.cc
-
-      - name: Restore automatic reconnection to saved Wi-Fi
+      - name: Change only saved-Wi-Fi timeout behavior
         working-directory: pocket-source
         shell: bash
         run: |
@@ -98,65 +38,50 @@ jobs:
 
           path = Path("main/boards/common/wifi_board.cc")
           source = path.read_text(encoding="utf-8")
-          forced = (
-              "// Always expose setup AP on every power-up, as requested.\n"
-              "    StartWifiConfigMode();"
-          )
-          normal = "// Try to connect or enter config mode\n    TryWifiConnect();"
 
-          if source.count(forced) == 1:
-              source = source.replace(forced, normal, 1)
-              path.write_text(source, encoding="utf-8")
-              print("Removed forced setup mode; restored saved-network startup.")
-          elif source.count(normal) == 1:
-              print("Original automatic saved-network startup is already present.")
-          else:
-              raise SystemExit("Could not safely identify the Wi-Fi startup decision.")
+          old = """    WifiManager::GetInstance().StopStation();
+              board->StartWifiConfigMode();
+          }"""
+          new = """    WifiManager::GetInstance().StopStation();
 
+              // Keep retrying saved credentials after a temporary connection timeout.
+              // Enter setup mode only when no Wi-Fi credentials are stored.
+              if (!SsidManager::GetInstance().GetSsidList().empty()) {
+                  ESP_LOGW(TAG, "Retrying saved WiFi; keeping credentials and skipping config mode");
+                  board->TryWifiConnect();
+              } else {
+                  board->StartWifiConfigMode();
+              }
+          }"""
+
+          if source.count(old) != 1:
+              raise SystemExit(
+                  "Expected the original Wi-Fi timeout fallback exactly once; "
+                  f"found {source.count(old)} matches. No source changes made."
+              )
+
+          source = source.replace(old, new, 1)
+          path.write_text(source, encoding="utf-8")
+          print("Patched only OnWifiConnectTimeout(): saved Wi-Fi retries; no saved SSID enters setup.")
           PY
-          grep -n -A2 -B2 'TryWifiConnect();' main/boards/common/wifi_board.cc
+          grep -n -A18 'void WifiBoard::OnWifiConnectTimeout' main/boards/common/wifi_board.cc
 
-      - name: Keep the setup hotspot name clear
-        working-directory: pocket-source
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          path = Path("main/boards/pocket-wall-e-c3/pocket_wall_e_c3.cc")
-          source = path.read_text(encoding="utf-8")
-          old = '    std::string GetWifiHostnamePrefix() const override { return "pocket-wall-e"; }'
-          new = (
-              '    std::string GetWifiSsidPrefix() const override { return "XiaoZhi"; }\n'
-              '    std::string GetWifiHostnamePrefix() const override { return "pocket-wall-e"; }'
-          )
-          if source.count(new) == 1:
-              print("XiaoZhi setup hotspot prefix is already configured.")
-          elif source.count(old) == 1:
-              path.write_text(source.replace(old, new, 1), encoding="utf-8")
-              print("Setup hotspot prefix set to XiaoZhi.")
-          else:
-              raise SystemExit("Could not safely locate Pocket Wall-E Wi-Fi name settings.")
-          PY
-          grep -n 'GetWifiSsidPrefix\|GetWifiHostnamePrefix' main/boards/pocket-wall-e-c3/pocket_wall_e_c3.cc
-
-      - name: Build Pocket Wall-E C3 firmware
+      - name: Build firmware without changing display or audio settings
         working-directory: pocket-source
         shell: bash
         run: |
           . "$IDF_PATH/export.sh"
           idf.py --version
           python scripts/release.py pocket-wall-e-c3 --name pocket-wall-e-c3-pocket-esp-ai-by-huy-vector-en
-          grep -q '^CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y$' sdkconfig
-          grep -q '^CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y$' sdkconfig
-          grep -q 'TryWifiConnect();' main/boards/common/wifi_board.cc
+          grep -q 'Retrying saved WiFi; keeping credentials' main/boards/common/wifi_board.cc
+          grep -q 'CONFIG_BOARD_TYPE_POCKET_WALL_E_C3=y' sdkconfig
           test -s build/merged-binary.bin
           sha256sum build/merged-binary.bin
 
-      - name: Upload firmware files
+      - name: Upload Wi-Fi-only firmware
         uses: actions/upload-artifact@v4
         with:
-          name: pocket-wall-e-c3-saved-wifi-slightly-faster-eyes
+          name: pocket-wall-e-c3-wifi-reconnect-only
           path: |
             pocket-source/build/merged-binary.bin
             pocket-source/releases/*.zip
