@@ -1,4 +1,4 @@
-name: Build Pocket Wall-E C3 - Lively Eyes + Setup Hotspot
+name: Build Pocket Wall-E C3 - Saved Wi-Fi + Lively Eyes
 
 on:
   push:
@@ -29,7 +29,7 @@ jobs:
           path: pocket-source
           persist-credentials: false
 
-      - name: Enable Xiaomi Wi-Fi compatibility and hotspot provisioning
+      - name: Enable Xiaomi Wi-Fi compatibility and hotspot fallback
         working-directory: pocket-source
         shell: bash
         run: |
@@ -54,11 +54,11 @@ jobs:
               "CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y",
           ])
           path.write_text(json.dumps(cfg, indent=4) + "\n", encoding="utf-8")
-          print("WPA3-SAE and hotspot provisioning explicitly enabled for Pocket Wall-E C3.")
+          print("WPA3-SAE and hotspot fallback are enabled.")
           PY
           grep -nE 'CONFIG_ESP_WIFI_ENABLE_WPA3_SAE|CONFIG_USE_HOTSPOT_WIFI_PROVISIONING' main/boards/pocket-wall-e-c3/config.json
 
-      - name: Make only the eye animation more lively
+      - name: Make the eyes only slightly faster
         working-directory: pocket-source
         shell: bash
         run: |
@@ -69,30 +69,27 @@ jobs:
           source = path.read_text(encoding="utf-8")
           replacements = {
               "constexpr uint32_t kAnimationPeriodMs = 40;":
-                  "constexpr uint32_t kAnimationPeriodMs = 30;",
+                  "constexpr uint32_t kAnimationPeriodMs = 36;",
               "blink_until_tick_ = animation_tick_ + 3;":
-                  "blink_until_tick_ = animation_tick_ + 4;",
+                  "blink_until_tick_ = animation_tick_ + 3;",
               "next_blink_tick_ = animation_tick_ + 70 + (NextRandom() % 100);":
-                  "next_blink_tick_ = animation_tick_ + 60 + (NextRandom() % 70);",
+                  "next_blink_tick_ = animation_tick_ + 68 + (NextRandom() % 90);",
               "next_idle_tick_ = animation_tick_ + 45 + (NextRandom() % 75);":
-                  "next_idle_tick_ = animation_tick_ + 32 + (NextRandom() % 45);",
-              "((animation_tick_ / 8) % 2 == 0)":
-                  "((animation_tick_ / 6) % 2 == 0)",
-              "((animation_tick_ / 4) % 2 == 0)":
-                  "((animation_tick_ / 3) % 2 == 0)",
+                  "next_idle_tick_ = animation_tick_ + 42 + (NextRandom() % 68);",
           }
           for old, new in replacements.items():
               count = source.count(old)
               if count != 1:
                   raise SystemExit(f"Expected exactly one match for {old!r}, found {count}")
-              source = source.replace(old, new, 1)
+              if old != new:
+                  source = source.replace(old, new, 1)
 
           path.write_text(source, encoding="utf-8")
-          print("Applied animation-only timing changes; eye geometry stays unchanged.")
+          print("Animation cadence is about 11% faster; blink/glance intervals are modestly shorter. Eye geometry is unchanged.")
           PY
-          grep -nE 'kAnimationPeriodMs|blink_until_tick_|next_blink_tick_|next_idle_tick_|animation_tick_ / (6|3)' main/boards/pocket-wall-e-c3/pocket_oled_display.cc
+          grep -nE 'kAnimationPeriodMs|blink_until_tick_|next_blink_tick_|next_idle_tick_' main/boards/pocket-wall-e-c3/pocket_oled_display.cc
 
-      - name: Always show the XiaoZhi setup hotspot at power-up
+      - name: Restore automatic reconnection to saved Wi-Fi
         working-directory: pocket-source
         shell: bash
         run: |
@@ -101,19 +98,34 @@ jobs:
 
           path = Path("main/boards/common/wifi_board.cc")
           source = path.read_text(encoding="utf-8")
-          old = "// Try to connect or enter config mode\n    TryWifiConnect();"
-          new = (
+          forced = (
               "// Always expose setup AP on every power-up, as requested.\n"
               "    StartWifiConfigMode();"
           )
-          if source.count(old) != 1:
-              raise SystemExit("Could not uniquely locate Wi-Fi startup decision in wifi_board.cc")
-          path.write_text(source.replace(old, new, 1), encoding="utf-8")
-          print("Wi-Fi startup now enters setup AP mode on every boot.")
-          PY
-          grep -n -A2 -B2 'Always expose setup AP' main/boards/common/wifi_board.cc
+          normal = "// Try to connect or enter config mode\n    TryWifiConnect();"
 
-      - name: Use a clear XiaoZhi hotspot name
+          if source.count(forced) == 1:
+              source = source.replace(forced, normal, 1)
+              path.write_text(source, encoding="utf-8")
+              print("Removed forced setup mode; restored saved-network startup.")
+          elif source.count(normal) == 1:
+              print("Original automatic saved-network startup is already present.")
+          else:
+              raise SystemExit("Could not safely identify the Wi-Fi startup decision.")
+
+          # Guard: saved credentials are loaded by SsidManager from NVS.
+          ssid_source = Path("managed_components/78__esp-wifi-connect/ssid_manager.cc")
+          if not ssid_source.exists():
+              raise SystemExit("Expected esp-wifi-connect SSID manager source was not found.")
+          ssid_text = ssid_source.read_text(encoding="utf-8")
+          for marker in ("nvs_get_str", "nvs_set_str", "nvs_commit"):
+              if marker not in ssid_text:
+                  raise SystemExit(f"Missing expected persistent Wi-Fi storage operation: {marker}")
+          print("Verified SSID/password NVS load, save, and commit operations.")
+          PY
+          grep -n -A2 -B2 'TryWifiConnect();' main/boards/common/wifi_board.cc
+
+      - name: Keep the setup hotspot name clear
         working-directory: pocket-source
         shell: bash
         run: |
@@ -127,10 +139,13 @@ jobs:
               '    std::string GetWifiSsidPrefix() const override { return "XiaoZhi"; }\n'
               '    std::string GetWifiHostnamePrefix() const override { return "pocket-wall-e"; }'
           )
-          if source.count(old) != 1:
-              raise SystemExit("Could not uniquely locate Pocket Wall-E hostname override")
-          path.write_text(source.replace(old, new, 1), encoding="utf-8")
-          print("Setup AP prefix set to XiaoZhi.")
+          if source.count(new) == 1:
+              print("XiaoZhi setup hotspot prefix is already configured.")
+          elif source.count(old) == 1:
+              path.write_text(source.replace(old, new, 1), encoding="utf-8")
+              print("Setup hotspot prefix set to XiaoZhi.")
+          else:
+              raise SystemExit("Could not safely locate Pocket Wall-E Wi-Fi name settings.")
           PY
           grep -n 'GetWifiSsidPrefix\|GetWifiHostnamePrefix' main/boards/pocket-wall-e-c3/pocket_wall_e_c3.cc
 
@@ -143,13 +158,14 @@ jobs:
           python scripts/release.py pocket-wall-e-c3 --name pocket-wall-e-c3-pocket-esp-ai-by-huy-vector-en
           grep -q '^CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y$' sdkconfig
           grep -q '^CONFIG_USE_HOTSPOT_WIFI_PROVISIONING=y$' sdkconfig
+          grep -q 'TryWifiConnect();' main/boards/common/wifi_board.cc
           test -s build/merged-binary.bin
           sha256sum build/merged-binary.bin
 
       - name: Upload firmware files
         uses: actions/upload-artifact@v4
         with:
-          name: pocket-wall-e-c3-lively-eyes-xiaozhi-hotspot-firmware
+          name: pocket-wall-e-c3-saved-wifi-slightly-faster-eyes
           path: |
             pocket-source/build/merged-binary.bin
             pocket-source/releases/*.zip
