@@ -442,10 +442,12 @@ jobs:
                 lambda m: m.group(0) + '\n#if CONFIG_BOARD_TYPE_ZOE_C3\n    StartZoeC3Face();\n#endif')
           patch("main/boards/common/wifi_board.cc",
                 r"// Try to connect or enter config mode\n    TryWifiConnect\(\);",
-                lambda m: '// Expose setup AP on every boot, including when old credentials exist.\\n'
-                          '    ESP_LOGI(TAG, "Starting Wi-Fi setup hotspot at boot");\\n'
-                          '    vTaskDelay(pdMS_TO_TICKS(1500));\\n'
-                          '    StartWifiConfigMode();')
+                lambda m: "\\n".join([
+                    "// Expose setup AP on every boot, including when old credentials exist.",
+                    '    ESP_LOGI(TAG, "Starting Wi-Fi setup hotspot at boot");',
+                    "    vTaskDelay(pdMS_TO_TICKS(1500));",
+                    "    StartWifiConfigMode();"
+                ]))
 
           EOF
           python3 add_board.py
