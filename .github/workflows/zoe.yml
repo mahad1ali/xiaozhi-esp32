@@ -58,6 +58,7 @@ jobs:
                       "name": "zoe-c3",
                       "sdkconfig_append": [
                           "CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y",
+                          "CONFIG_ESPTOOLPY_FLASHFREQ_40M=y",
                           "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\\"partitions/v2/4m.csv\\"",
                           "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y",
                           "CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=10"
@@ -216,30 +217,48 @@ jobs:
           
           """)
 
-          write("zoe_c3_board.cc", """#include "wifi_board.h"
+          write("zoe_c3_board.cc", """
+          #include "wifi_board.h"
           #include "codecs/no_audio_codec.h"
           #include "display/oled_display.h"
           #include "application.h"
-          #include "button.h"
           #include "config.h"
           #include "mochi_face.h"
-
+          
           #include <esp_log.h>
           #include <driver/i2c_master.h>
+          #include <esp_lcd_panel_io.h>
           #include <esp_lcd_panel_ops.h>
           #include <esp_lcd_panel_vendor.h>
-
+          
           #define TAG "ZoeC3Board"
-
+          
+          static bool g_zoe_oled_ready = false;
+          
           class ZoeC3Board : public WifiBoard {
           private:
-              i2c_master_bus_handle_t i2c_bus_;
+              i2c_master_bus_handle_t i2c_bus_ = nullptr;
               esp_lcd_panel_io_handle_t panel_io_ = nullptr;
               esp_lcd_panel_handle_t panel_ = nullptr;
               Display* display_ = nullptr;
-              Button boot_button_;
-
+          
+              void UseNoDisplay(const char* stage, esp_err_t error) {
+                  ESP_LOGE(TAG, "OLED %s failed: %s; continuing without OLED", stage, esp_err_to_name(error));
+                  if (panel_ != nullptr) {
+                      esp_lcd_panel_del(panel_);
+                      panel_ = nullptr;
+                  }
+                  if (panel_io_ != nullptr) {
+                      esp_lcd_panel_io_del(panel_io_);
+                      panel_io_ = nullptr;
+                  }
+                  display_ = new NoDisplay();
+                  g_zoe_oled_ready = false;
+              }
+          
               void InitializeDisplay() {
+                  ESP_LOGI(TAG, "Starting OLED initialization: SDA=%d SCL=%d", DISPLAY_SDA_PIN, DISPLAY_SCL_PIN);
+          
                   i2c_master_bus_config_t bus_config = {
                       .i2c_port = (i2c_port_t)0,
                       .sda_io_num = DISPLAY_SDA_PIN,
@@ -252,11 +271,35 @@ jobs:
                           .enable_internal_pullup = 1,
                       },
                   };
-                  ESP_ERROR_CHECK(i2c_new_master_bus(&bus_config, &i2c_bus_));
-
+          
+                  esp_err_t err = i2c_new_master_bus(&bus_config, &i2c_bus_);
+                  if (err != ESP_OK) {
+                      UseNoDisplay("I2C bus creation", err);
+                      return;
+                  }
+          
+                  // Different OLED modules may use either of the two common SSD1306 addresses.
+                  const uint8_t candidates[] = {0x3C, 0x3D};
+                  uint8_t oled_address = 0;
+                  for (uint8_t address : candidates) {
+                      err = i2c_master_probe(i2c_bus_, address, 100);
+                      if (err == ESP_OK) {
+                          oled_address = address;
+                          break;
+                      }
+                  }
+                  if (oled_address == 0) {
+                      ESP_LOGE(TAG, "No OLED ACK at I2C addresses 0x3C or 0x3D");
+                      display_ = new NoDisplay();
+                      g_zoe_oled_ready = false;
+                      return;
+                  }
+                  ESP_LOGI(TAG, "OLED found at I2C address 0x%02X", oled_address);
+          
                   esp_lcd_panel_io_i2c_config_t io_config = {
-                      .dev_addr = 0x3C,
-                      .scl_speed_hz = 400 * 1000,
+                      .dev_addr = oled_address,
+                      .scl_speed_hz = 100 * 1000,
+                      .transaction_timeout_ms = 1000,
                       .control_phase_bytes = 1,
                       .dc_bit_offset = 6,
                       .lcd_cmd_bits = 8,
@@ -268,8 +311,13 @@ jobs:
                           .disable_control_phase = 0,
                       },
                   };
-                  ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(i2c_bus_, &io_config, &panel_io_));
-
+          
+                  err = esp_lcd_new_panel_io_i2c(i2c_bus_, &io_config, &panel_io_);
+                  if (err != ESP_OK) {
+                      UseNoDisplay("panel I2C interface", err);
+                      return;
+                  }
+          
                   esp_lcd_panel_dev_config_t panel_config = {};
                   panel_config.reset_gpio_num = GPIO_NUM_NC;
                   panel_config.bits_per_pixel = 1;
@@ -277,49 +325,76 @@ jobs:
                       .height = static_cast<uint8_t>(DISPLAY_HEIGHT),
                   };
                   panel_config.vendor_config = &ssd1306_config;
-                  ESP_ERROR_CHECK(esp_lcd_new_panel_ssd1306(panel_io_, &panel_config, &panel_));
-                  ESP_ERROR_CHECK(esp_lcd_panel_reset(panel_));
-                  if (esp_lcd_panel_init(panel_) != ESP_OK) {
-                      ESP_LOGE(TAG, "Failed to initialize display");
-                      display_ = new NoDisplay();
+          
+                  err = esp_lcd_new_panel_ssd1306(panel_io_, &panel_config, &panel_);
+                  if (err != ESP_OK) {
+                      UseNoDisplay("SSD1306 driver creation", err);
                       return;
                   }
-                  ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel_, false));
-                  ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_, true));
+          
+                  err = esp_lcd_panel_reset(panel_);
+                  if (err != ESP_OK) {
+                      UseNoDisplay("panel reset", err);
+                      return;
+                  }
+          
+                  err = esp_lcd_panel_init(panel_);
+                  if (err != ESP_OK) {
+                      UseNoDisplay("panel initialization", err);
+                      return;
+                  }
+          
+                  err = esp_lcd_panel_invert_color(panel_, false);
+                  if (err != ESP_OK) {
+                      UseNoDisplay("panel color setup", err);
+                      return;
+                  }
+          
+                  err = esp_lcd_panel_disp_on_off(panel_, true);
+                  if (err != ESP_OK) {
+                      UseNoDisplay("display enable", err);
+                      return;
+                  }
+          
                   display_ = new OledDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT,
                                              DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
+                  g_zoe_oled_ready = true;
+                  ESP_LOGI(TAG, "OLED and LVGL display driver initialized");
               }
-
+          
           public:
-              ZoeC3Board() : boot_button_(BOOT_BUTTON_GPIO) {
+              ZoeC3Board() {
                   InitializeDisplay();
-                  if (panel_ != nullptr) {
-                      mochi::Start();
-                  }
-                  boot_button_.OnClick([this]() {
-                      auto& app = Application::GetInstance();
-                      if (app.GetDeviceState() == kDeviceStateStarting) {
-                          EnterWifiConfigMode();
-                          return;
-                      }
-                      app.ToggleChatState();
-                  });
+                  ESP_LOGI(TAG, "I2S pins: BCLK=%d WS=%d MIC_DIN=%d SPK_DOUT=%d",
+                           AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS,
+                           AUDIO_I2S_GPIO_DIN, AUDIO_I2S_GPIO_DOUT);
               }
-
+          
               virtual AudioCodec* GetAudioCodec() override {
+                  ESP_LOGI(TAG, "Creating shared-clock I2S full-duplex audio codec");
                   static NoAudioCodecDuplex audio_codec(
                       AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
                       AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS,
                       AUDIO_I2S_GPIO_DOUT, AUDIO_I2S_GPIO_DIN);
                   return &audio_codec;
               }
-
+          
               virtual Display* GetDisplay() override {
-                  return display_;
+                  return display_ != nullptr ? display_ : Board::GetDisplay();
               }
           };
-
+          
+          void StartZoeC3Face() {
+              if (g_zoe_oled_ready) {
+                  ESP_LOGI(TAG, "Starting Zoe animated face after OLED UI setup");
+                  mochi::Start();
+              } else {
+                  ESP_LOGW(TAG, "Animated face skipped because OLED initialization did not succeed");
+              }
+          }
+          
           DECLARE_BOARD(ZoeC3Board);
+          
           """)
 
           def patch(path, pattern, make_new):
@@ -357,6 +432,14 @@ jobs:
                 lambda m: 'if(CONFIG_BOARD_TYPE_ZOE_C3)\n' + body
                           + 'elseif(CONFIG_BOARD_TYPE_')
           print("Zoe board added")
+          patch("main/application.cc",
+                r"^#define TAG \"Application\"$",
+                lambda m: m.group(0) + '\\n#if CONFIG_BOARD_TYPE_ZOE_C3\\nextern void StartZoeC3Face();\\n#endif')
+
+          patch("main/application.cc",
+                r"^[ \\t]*display->SetupUI\\(\\);$",
+                lambda m: m.group(0) + '\\n#if CONFIG_BOARD_TYPE_ZOE_C3\\n    StartZoeC3Face();\\n#endif')
+
           EOF
           python3 add_board.py
 
