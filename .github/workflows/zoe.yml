@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feat/zoe-c3-face-activation
+      - feat/walle-c3-hotspot-gpio21-20
 
 jobs:
   build:
@@ -33,15 +34,15 @@ jobs:
           #define AUDIO_INPUT_SAMPLE_RATE  16000
           #define AUDIO_OUTPUT_SAMPLE_RATE 16000
 
-          #define AUDIO_I2S_GPIO_BCLK GPIO_NUM_4
-          #define AUDIO_I2S_GPIO_WS   GPIO_NUM_5
-          #define AUDIO_I2S_GPIO_DIN  GPIO_NUM_3
-          #define AUDIO_I2S_GPIO_DOUT GPIO_NUM_10
+          #define AUDIO_I2S_GPIO_BCLK GPIO_NUM_2
+          #define AUDIO_I2S_GPIO_WS   GPIO_NUM_1
+          #define AUDIO_I2S_GPIO_DIN  GPIO_NUM_8
+          #define AUDIO_I2S_GPIO_DOUT GPIO_NUM_3
 
           #define BOOT_BUTTON_GPIO    GPIO_NUM_0
 
-          #define DISPLAY_SDA_PIN     GPIO_NUM_8
-          #define DISPLAY_SCL_PIN     GPIO_NUM_9
+          #define DISPLAY_SDA_PIN     GPIO_NUM_21
+          #define DISPLAY_SCL_PIN     GPIO_NUM_20
           #define DISPLAY_WIDTH       128
           #define DISPLAY_HEIGHT      64
           #define DISPLAY_MIRROR_X    true
@@ -166,7 +167,7 @@ jobs:
           
               const int bounce = (int)(1.5f * sinf(ticks / 7.0f));
               const int mood = (ticks / 90) % 4;   // calm, happy, curious, sleepy
-              const bool blink = (ticks % 71) < 3;
+              const bool blink = (ticks % 48) < 3;
               const bool sleepy = (mood == 3 && state == kDeviceStateIdle);
               const bool speaking = state == kDeviceStateSpeaking;
           
@@ -439,6 +440,13 @@ jobs:
           patch("main/application.cc",
                 r"^[ \t]*display->SetupUI\(\);$",
                 lambda m: m.group(0) + '\n#if CONFIG_BOARD_TYPE_ZOE_C3\n    StartZoeC3Face();\n#endif')
+          patch("main/boards/common/wifi_board.cc",
+                r"// Try to connect or enter config mode\n    TryWifiConnect\(\);",
+                lambda m: '// Expose setup AP on every boot, including when old credentials exist.\\n'
+                          '    ESP_LOGI(TAG, "Starting Wi-Fi setup hotspot at boot");\\n'
+                          '    vTaskDelay(pdMS_TO_TICKS(1500));\\n'
+                          '    StartWifiConfigMode();')
+
           EOF
           python3 add_board.py
 
