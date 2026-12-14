@@ -87,7 +87,7 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh"
           idf.py --version
-          python scripts/release.py pocket-wall-e-c3 --name pocket-wall-e-c3-lively-eyes-xiaomi-wifi
+          python scripts/release.py pocket-wall-e-c3 --name pocket-wall-e-c3-pocket-esp-ai-by-huy-vector-en
           grep -q '^CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y$' sdkconfig
           test -s build/merged-binary.bin
           sha256sum build/merged-binary.bin
