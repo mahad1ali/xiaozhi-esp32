@@ -775,8 +775,20 @@ void Application::ShowActivationCode(const std::string& code, const std::string&
          digit_sound{'6', Lang::Sounds::OGG_6}, digit_sound{'7', Lang::Sounds::OGG_7},
          digit_sound{'8', Lang::Sounds::OGG_8}, digit_sound{'9', Lang::Sounds::OGG_9}}};
 
-    // This sentence uses 9KB of SRAM, so we need to wait for it to finish
+    // Keep the server-provided code visible on the OLED as well as speaking each digit.
+    // Do not put the code in ESP_LOG output.
     Alert(Lang::Strings::ACTIVATION, message.c_str(), "link", Lang::Sounds::OGG_ACTIVATION);
+    if (!code.empty()) {
+        std::string display_message = message;
+        if (!display_message.empty()) display_message += "  ";
+        display_message += "Code: ";
+        display_message += code;
+        Board::GetInstance().GetDisplay()->SetChatMessage("system", display_message.c_str());
+        ESP_LOGI(TAG, "Activation code received; showing and speaking %u digits",
+                 static_cast<unsigned>(code.size()));
+    } else {
+        ESP_LOGW(TAG, "Activation screen requested, but server supplied no display code");
+    }
 
     for (const auto& digit : code) {
         auto it = std::find_if(digit_sounds.begin(), digit_sounds.end(),
