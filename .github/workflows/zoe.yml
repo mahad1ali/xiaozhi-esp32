@@ -1,6 +1,13 @@
 name: Build Zoe C3
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/zoe-c3-wifi-diagnostics
+  pull_request:
+    branches:
+      - main
 
 jobs:
   build:
@@ -52,6 +59,7 @@ jobs:
               "builds": [
                   {
                       "name": "zoe-c3",
+                      "build_options": {"wifi_provisioning": "hotspot"},
                       "sdkconfig_append": [
                           "CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y",
                           "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\\"partitions/v2/4m.csv\\"",
@@ -318,6 +326,37 @@ jobs:
                 r"^if\(CONFIG_BOARD_TYPE_",
                 lambda m: 'if(CONFIG_BOARD_TYPE_ZOE_C3)\n' + body
                           + 'elseif(CONFIG_BOARD_TYPE_')
+          # Add focused Wi-Fi startup diagnostics to the shared WifiBoard path.
+          patch("main/boards/common/wifi_board.cc",
+                r"^#include <esp_log\.h>$",
+                lambda m: m.group(0) + "\n#include <esp_err.h>\n#include <esp_wifi.h>")
+
+          patch("main/boards/common/wifi_board.cc",
+                r"^[ \t]*wifi_manager\.Initialize\(config\);\s*$",
+                lambda m: (
+                    '    const bool wifi_initialized = wifi_manager.Initialize(config);\n'
+                    '    ESP_LOGI(TAG, "Wi-Fi manager Initialize() returned: %s", wifi_initialized ? "true" : "false");\n'
+                    '    ESP_LOGI(TAG, "Wi-Fi manager initialized state: %s", wifi_manager.IsInitialized() ? "true" : "false");'
+                ))
+
+          patch("main/boards/common/wifi_board.cc",
+                r"^[ \t]*wifi_manager\.StartConfigAp\(\);\s*$",
+                lambda m: (
+                    '    ESP_LOGI(TAG, "Requesting configuration access point");\n'
+                    '    wifi_manager.StartConfigAp();\n'
+                    '    wifi_mode_t current_mode = WIFI_MODE_NULL;\n'
+                    '    const esp_err_t mode_result = esp_wifi_get_mode(&current_mode);\n'
+                    '    ESP_LOGI(TAG, "Config AP state: initialized=%s active=%s ssid=%s",\n'
+                    '             wifi_manager.IsInitialized() ? "true" : "false",\n'
+                    '             wifi_manager.IsConfigMode() ? "true" : "false",\n'
+                    '             wifi_manager.GetApSsid().c_str());\n'
+                    '    ESP_LOGI(TAG, "ESP Wi-Fi mode query: %s, mode=%d",\n'
+                    '             esp_err_to_name(mode_result), static_cast<int>(current_mode));\n'
+                    '    if (mode_result != ESP_OK || (current_mode != WIFI_MODE_AP && current_mode != WIFI_MODE_APSTA)) {\n'
+                    '        ESP_LOGE(TAG, "Configuration AP is not in AP mode");\n'
+                    '    }'
+                ))
+
           print("Zoe board added")
           EOF
           python3 add_board.py
